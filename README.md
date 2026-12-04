@@ -13,6 +13,7 @@ A Go library providing observability infrastructure for microservices, with a fo
 ✅ **Performance Tracking** - Granular span tracking with `StartSpan`  
 ✅ **Zero-Config Goroutines** - Errors in goroutines automatically linked to parent traces  
 ✅ **Structured Logging** - Cloud Logging JSON with severity, fields and trace IDs  
+✅ **Severity for slog and `log`** - `logx` makes `slog` and the standard `log` package write Cloud Logging JSON with `severity`  
 ✅ **Standard Utilities** - HeaderMatcher and ParseMockTenant helpers  
 
 ---
@@ -88,6 +89,7 @@ func main() {
   - [Context Management](#context-management)
   - [Error Logging](#error-logging)
   - [Structured Logging](#structured-logging)
+  - [Severity for slog and the standard log package](#severity-for-slog-and-the-standard-log-package)
   - [HTTP Middleware](#http-middleware)
   - [gRPC Interceptors](#grpc-interceptors)
   - [Performance Tracking](#performance-tracking)
@@ -256,6 +258,42 @@ func (s *server) SyncMenu(ctx context.Context, req *pb.SyncMenuRequest) error {
 
 Same API as the logger in kds-management-service — see
 [logger/README.md](logger/README.md) for the full guide.
+
+---
+
+### Severity for slog and the standard log package
+
+Cloud Run takes a JSON line's severity only from `severity` and its text from
+`message`. Plain `log.Printf` lines, and `slog`'s default `level`/`msg` keys,
+are stored with severity `DEFAULT`, so alerts on `ERROR` never see them.
+`svclib/logx` fixes that for a whole service with one call in `main`:
+
+```go
+import "github.com/sambatechno/svclib/logx"
+
+func main() {
+    logx.SetDefault() // first line, before anything logs
+
+    slog.Error(fmt.Sprintf("payment webhook failed: %v", err)) // severity ERROR
+    slog.Warn("customer not found")                            // severity WARNING
+    log.Printf("Serving gRPC on %d", port)                     // severity INFO
+
+    lis, err := net.Listen("tcp", addr)
+    logx.FatalIf(err, "Failed to listen") // ERROR, then exit 1
+}
+```
+
+```json
+{"time":"2026-12-04T10:00:00Z","severity":"ERROR","message":"payment webhook failed: timeout"}
+```
+
+- `New(w, level)`, `ReplaceAttr` and `Severity` for services that build their own handler.
+- `Fatal`, `Fatalf`, `Fatalln`, `FatalIf` replace `log.Fatal*`, whose line would otherwise be `INFO`.
+- `Redirect(w)` for tests: it captures log lines and restores the previous default, `log` writer and flags.
+- Existing text is kept, so moving a service over changes severities, not messages. Saved
+  Logs Explorer queries on `textPayload` must use `jsonPayload.message` instead.
+
+`logx` and `logger` can be used side by side. See [logx/README.md](logx/README.md).
 
 ---
 
